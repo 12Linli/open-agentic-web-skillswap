@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkillSwap Campus Assistant</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>SkillSwap Campus</h1>
+  <p>A student-run exchange for skills, gear and study spaces - now agentified:
+     any conforming agent runtime can discover this site via
+     <a href="agent-manifest.json">agent-manifest.json</a> and book through its network.</p>
+</header>
+<main>
+  <section>
+    <h2>Listings</h2>
+    <ul id="listings"></ul>
+    <details>
+      <summary>LLM settings (bring your own key)</summary>
+      <label>Base URL <input id="cfg-base" size="40"></label>
+      <label>Model <input id="cfg-model" size="30"></label>
+      <label>API key <input id="cfg-key" type="password" size="30"></label>
+      <button id="cfg-save">Save</button>
+      <p><small>Stored only in your browser (localStorage). Without a key the site runs in demo mode over the same tools.</small></p>
+    </details>
+  </section>
+  <section>
+    <h2>Ask the assistant</h2>
+    <div id="samples"></div>
+    <div id="chat-log"></div>
+    <div class="row"><input id="chat-input" placeholder="e.g. Who can help me learn Python this week?"><button id="chat-send">Send</button></div>
+  </section>
+</main>
+<footer><small>Open Agentic Web Challenge entry - network definition: <a href="skillswap_campus.network.json">skillswap_campus.network.json</a></small></footer>
+<script src="site-data.js"></script>
+<script src="site-actions.js"></script>
+<script src="runtime/runtime.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# SkillSwap Campus - authoring source (HOCON). The resolved, data-only JSON
+# published for browsers is skillswap_campus.network.json (same content).
+metadata {
+  description = "Ask about tutoring swaps, gear loans and study spaces at SkillSwap Campus, check availability, and book or cancel a slot."
+}
+llm_config { model_name = "openai/gpt-4o-mini" }
+max_steps = 8
+tools = [
+  {
+    name = "skillswap_assistant"
+    function {
+      description = "Answers questions about SkillSwap Campus tutoring swaps, gear loans and study spaces, checks availability, and books or cancels slots for a visitor."
+    }
+    instructions = "You are the assistant on the SkillSwap Campus website. Facts come only from website_* tool results; never invent listings, slots or booking codes."
+    tools = [ "website_get_site_state", "website_get_policies", "website_search_listings",
+              "website_check_availability", "website_place_booking", "website_look_up_booking",
+              "website_cancel_booking" ]
+  }
+]

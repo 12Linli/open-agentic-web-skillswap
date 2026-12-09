@@ -1,0 +1,7 @@
+{
+  "name": "skillswap_campus",
+  "front_man": "skillswap_assistant",
+  "manifest": "../agent-manifest.json",
+  "network_definition": "../skillswap_campus.network.json",
+  "description": "SkillSwap Campus: tutoring swaps, gear loans and study spaces, discoverable and bookable by any conforming agent runtime."
+}

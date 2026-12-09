@@ -1,0 +1,42 @@
+{
+  "brand": "SkillSwap Campus Assistant",
+  "networks": [
+    {
+      "name": "skillswap_campus",
+      "front_man": "skillswap_assistant",
+      "hocon": "./skillswap_campus.network.json",
+      "description": "Ask about tutoring swaps, gear loans and study spaces, check availability, and book or cancel a slot.",
+      "tags": ["agentified-website", "education", "community"],
+      "sample_queries": [
+        "Who can help me learn Python this week?",
+        "Can I borrow a camera this weekend?",
+        "Book the group study room B2 for tomorrow 10:00-12:00. I'm Sam Chen."
+      ]
+    }
+  ],
+  "llm_router": { "base_url": "https://openrouter.ai/api/v1", "mock": false, "byok_router": "https://openrouter.ai/api/v1" },
+  "allowed_peers": [],
+  "peer_policy": { "mode": "closed", "deny_origins": [], "note": "This network calls no partner sites in the current build." },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "skillswap_campus",
+    "front_man": "skillswap_assistant",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": { "primary": "#205c40" },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      { "network": "skillswap_campus", "front_man": "skillswap_assistant", "aliases": ["skillswap_campus", "skillswap_assistant"], "url": "skillswap_campus" }
+    ],
+    "imports": [],
+    "link_updates": { "mode": "browser-local" }
+  },
+  "deployment": { "mode": "static", "self_contained_runtime": true, "browser_mock": false, "direct_byok": true, "direct_mcp_requires_cors": true, "public_mcp_facade": false },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "agentTools": ["get_site_state", "get_policies", "search_listings", "check_availability", "place_booking", "look_up_booking", "cancel_booking"]
+  }
+}

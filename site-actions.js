@@ -45,28 +45,18 @@
   };
 
   // Function-calling schemas exposed to the runtime / LLM.
-  const schemas = Object.entries({
-    get_site_state: "Overview of the site: name, contact, listing counts.",
-    get_policies: "Borrowing, booking, tutoring and conduct policies.",
-    search_listings: "Search listings by free-text query and/or kind (tutoring|gear|space).",
-    check_availability: "Check whether a listing offers a slot and whether it is already booked.",
-    place_booking: "Create a booking. Requires listing_id, slot and the visitor's name.",
-    look_up_booking: "Find a booking by its code (e.g. SS-AB12).",
-    cancel_booking: "Cancel a booking by its code."
-  }).map(([name, description]) => ({
+  const str = { type: "string" };
+  const schemas = [
+    ["get_site_state", "Overview of the site: name, contact, listing counts.", {}, []],
+    ["get_policies", "Borrowing, booking, tutoring and conduct policies.", {}, []],
+    ["search_listings", "Search listings by free-text query and/or kind (tutoring|gear|space).", { query: str, kind: str }, []],
+    ["check_availability", "Check whether a listing offers a slot and whether it is already booked.", { listing_id: str, slot: str }, ["listing_id"]],
+    ["place_booking", "Create a booking. Requires listing_id, slot and the visitor's name. Asks the visitor to confirm first.", { listing_id: str, slot: str, name: str }, ["listing_id", "slot", "name"]],
+    ["look_up_booking", "Find a booking by its code (e.g. SS-AB12).", { booking_code: str }, ["booking_code"]],
+    ["cancel_booking", "Cancel a booking by its code. Asks the visitor to confirm first.", { booking_code: str }, ["booking_code"]]
+  ].map(([name, description, properties, required]) => ({
     type: "function",
-    function: {
-      name: "website_" + name,
-      description,
-      parameters: {
-        type: "object",
-        properties: {
-          query: { type: "string" }, kind: { type: "string" },
-          listing_id: { type: "string" }, slot: { type: "string" },
-          name: { type: "string" }, booking_code: { type: "string" }
-        }
-      }
-    }
+    function: { name: "website_" + name, description, parameters: { type: "object", properties, required } }
   }));
 
   window.SITE_ACTIONS = { tools, schemas };

@@ -19,9 +19,14 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  const IRREVERSIBLE = { place_booking: "Place this booking?", cancel_booking: "Cancel this booking?" };
   async function callTool(name, args) {
-    const fn = window.SITE_ACTIONS.tools[name.replace(/^website_/, "")];
+    const short = name.replace(/^website_/, "");
+    const fn = window.SITE_ACTIONS.tools[short];
     if (!fn) return { ok: false, reason: `Unknown tool ${name}` };
+    if (IRREVERSIBLE[short] && !window.confirm(IRREVERSIBLE[short] + " " + JSON.stringify(args || {}))) {
+      return { ok: false, reason: "Cancelled by the visitor before it ran." };
+    }
     try { return await fn(args || {}); } catch (e) { return { ok: false, reason: String(e) }; }
   }
 

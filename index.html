@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SkillSwap Campus Assistant</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="agent-manifest" href="agent-manifest.json">
 </head>
 <body>
 <header>
@@ -21,8 +22,8 @@
       <summary>LLM settings (bring your own key)</summary>
       <label>Base URL <input id="cfg-base" size="40"></label>
       <label>Model <input id="cfg-model" size="30"></label>
-      <label>API key <input id="cfg-key" type="password" size="30"></label>
-      <button id="cfg-save">Save</button>
+      <label>API key <input id="cfg-key" type="password" size="30" data-agent-check="key" autocomplete="off"></label>
+      <button id="cfg-save" data-agent-check="key-save">Save</button>
       <p><small>Stored only in your browser (localStorage). Without a key the site runs in demo mode over the same tools.</small></p>
     </details>
   </section>
@@ -30,7 +31,7 @@
     <h2>Ask the assistant</h2>
     <div id="samples"></div>
     <div id="chat-log"></div>
-    <div class="row"><input id="chat-input" placeholder="e.g. Who can help me learn Python this week?"><button id="chat-send">Send</button></div>
+    <div class="row"><input id="chat-input" data-agent-check="input" placeholder="e.g. Who can help me learn Python this week?"><button id="chat-send" data-agent-check="send">Send</button></div>
   </section>
 </main>
 <footer><small>Open Agentic Web Challenge entry - network definition: <a href="skillswap_campus.network.json">skillswap_campus.network.json</a></small></footer>

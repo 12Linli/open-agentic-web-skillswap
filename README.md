@@ -31,10 +31,44 @@ Serve the folder over HTTP, e.g. `python3 -m http.server 8000`, then open
 `http://localhost:8000`. For public judging, enable GitHub Pages on this repo
 (Settings -> Pages -> deploy from `main`, root) or any static host.
 
+## Evaluation (offline, deterministic)
+
+```sh
+node tests/eval.mjs                 # structured JSON to stdout, exit 1 on any failure
+node tests/eval.mjs --out results.json
+```
+
+Node standard library only - no network, no API key, repeatable. The harness
+loads the real `site-data.js` / `site-actions.js` / `runtime/runtime.js` with
+DOM + `localStorage` shims and covers: booking the slot the visitor actually
+asked for (never a default/first slot), intent<->parameter consistency
+(latest mention wins, so multi-turn corrections count), pre-booking
+availability recheck (un-offered, double-booked and overlapping slots are
+rejected at booking time, not just at check time), dynamic state changes
+between check and book, cancellation freeing a slot, multi-turn pending
+booking modification, moving an existing booking, and manifest/schema
+conformance. Each case is tagged with an `error_origin`:
+
+- `deterministic_program` - this repo's own code; a failure is a program bug.
+- `simulated_llm_tool_call` - hand-written wrong tool arguments proving the
+  runtime guardrail refuses them. **Not** a measurement of any real LLM.
+- Real LLM behaviour is `not_evaluated` by this harness: no LLM endpoint is
+  called, so no LLM error rate is claimed. To evaluate a model, run the same
+  scenarios through the BYOK runtime against a real endpoint and record the
+  model, endpoint and date alongside the results - do not merge those numbers
+  into the offline summary.
+
+Slot model note: slots are dateless (`"<day> HH:MM-HH:MM"`). A sub-range
+inside an offered window is bookable (e.g. `tomorrow 10:00-12:00` inside
+`daily 08:00-22:00`); `tomorrow` has no known weekday, so it only matches
+`daily` windows. Overlapping active bookings on day-compatible specs
+conflict. See `CONTRIBUTING.md` for how to add cases.
+
 ## Status / submission checklist
 - [x] Spec-conforming manifest + network definition (validated against the official example structure)
 - [x] Browser runtime + interface + BYOK configuration
 - [x] Website tools unit-tested locally (search/availability/book/lookup/cancel)
+- [x] Offline evaluation harness (`node tests/eval.mjs`, 17 cases: slot selection, intent consistency, recheck, dynamic state, cancel, multi-turn)
 - [ ] Public deployment (GitHub Pages) - enable in repo settings
 - [ ] Devpost registration + submission form (needs a free Devpost account)
 - [ ] Demo video < 2 min on YouTube, narrated by the entrant (rules: not AI generated) + screenshots

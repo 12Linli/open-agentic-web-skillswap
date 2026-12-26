@@ -1,5 +1,7 @@
 # SkillSwap Campus - an agentified website for the Open Agentic Web Challenge
 
+[![CI](https://github.com/12Linli/open-agentic-web-skillswap/actions/workflows/ci.yml/badge.svg)](https://github.com/12Linli/open-agentic-web-skillswap/actions/workflows/ci.yml)
+
 **Challenge:** [Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/) (Cognizant x MIT NANDA x Mozilla Otari x AWS), Devpost.
 **Deadline:** January 11, 2027, 16:00 UTC. **Prizes:** $5,000 / $3,000 / $2,000 cash + Otari credits.
 

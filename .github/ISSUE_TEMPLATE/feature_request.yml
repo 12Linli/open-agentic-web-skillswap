@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest an improvement to the site, tools, or evaluation
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or gap
+      description: What is missing or awkward today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: >-
+        Keep it dependency-free (plain HTML/CSS/JS, no build step) and keep
+        agent-manifest.json tool declarations aligned with site-actions.js.
+    validations:
+      required: true
+  - type: textarea
+    id: evaluation
+    attributes:
+      label: How would we verify it?
+      description: A new tests/eval.mjs case, or another concrete check.

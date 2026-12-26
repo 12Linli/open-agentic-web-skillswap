@@ -1,0 +1,35 @@
+name: Bug report
+description: Report incorrect behaviour in the site, runtime, or website tools
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you ask/do, and what did the assistant or site do instead?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: >-
+        Note the ground rules in CONTRIBUTING.md: facts must come from
+        site-data.js, and a booking must never substitute a different slot
+        than the one requested.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: >-
+        Exact messages/steps, or a failing `node tests/eval.mjs` case if you
+        have one. Do not paste any LLM API key.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser/OS, or Node version for the eval harness.

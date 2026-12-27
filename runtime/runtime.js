@@ -78,20 +78,21 @@
     const t = text.toLowerCase();
     const intent = window.SITE_ACTIONS.extractIntent(text);
 
-    // Change an existing booking: verify the new slot is free BEFORE
-    // cancelling the old one, so a failed change leaves the booking intact.
+    // Change an existing booking atomically: one confirmation showing the
+    // old booking and the new slot together, then a single storage write.
+    // Declining, a taken target, or a failed write keeps the original
+    // booking - it is never cancelled first and rebooked second.
     if (/(change|move|reschedule)/.test(t) && intent.booking_code) {
       const cur = await callTool("website_look_up_booking", { booking_code: intent.booking_code });
       if (!cur.ok) return cur.reason;
       const slot = requestedSlot(text);
       if (!slot) return `Booking ${cur.booking.code} is "${cur.booking.title}" at "${cur.booking.slot}". What new slot should I move it to?`;
-      const check = await callTool("website_check_availability", { listing_id: cur.booking.listing_id, slot });
-      if (!check.available) return `Cannot move ${cur.booking.code} to "${slot}": ${check.offered_slot ? "already booked" : "not an offered slot"}. Offered slots: ${check.slots.join(", ")}. Your original booking is unchanged.`;
-      const cancelled = await callTool("website_cancel_booking", { booking_code: cur.booking.code });
-      if (!cancelled.ok) return cancelled.reason;
-      const r = await callTool("website_place_booking", { listing_id: cur.booking.listing_id, slot, name: cur.booking.name });
-      return r.ok ? `Moved "${r.booking.title}" to slot "${r.booking.slot}". New booking code is ${r.booking.code} (old code ${cur.booking.code} cancelled).`
-        : `Cancelled ${cur.booking.code} but rebooking failed: ${r.reason}`;
+      const r = window.SITE_ACTIONS.rescheduleBooking({ booking_code: cur.booking.code, slot, text });
+      if (r.ok && r.unchanged) return r.reason;
+      if (r.ok) return `Moved "${r.booking.title}" to slot "${r.booking.slot}". New booking code is ${r.booking.code} (old code ${cur.booking.code} cancelled).`;
+      return r.reason_code === "slot_already_booked" || r.reason_code === "slot_not_offered"
+        ? `Cannot move ${cur.booking.code} to "${slot}": ${r.reason_code === "slot_already_booked" ? "already booked" : "not an offered slot"}. Offered slots: ${(r.slots || []).join(", ")}. Your original booking is unchanged.`
+        : r.reason;
     }
     if (/(cancel)/.test(t)) {
       if (!intent.booking_code) return "Tell me the booking code (it looks like SS-AB12) and I will cancel it.";

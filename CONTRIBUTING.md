@@ -14,6 +14,7 @@ python3 -m http.server 8000   # then open http://localhost:8000
 ```sh
 node tests/eval.mjs           # structured JSON, exit 1 on any failure
 node tests/eval.mjs --out results.json
+node tests/check-static-site.mjs   # discovery chain under a simulated Pages sub-path
 ```
 
 The harness is offline (Node standard library only, no network, no API key)
@@ -47,6 +48,11 @@ endpoint and recording the model, endpoint and date with the numbers.
   they named none, ask. `place_booking` re-checks availability at booking
   time - an earlier `check_availability` result is never sufficient, because
   state may have changed in between.
+- **Reschedule atomically.** Moving a booking goes through the demo-internal
+  `rescheduleBooking` (one confirmation showing old + new, re-read and
+  re-check after confirmation, one storage write). Never reintroduce a
+  cancel-first-then-rebook flow, and never expose a conflict-ignoring
+  parameter on the public booking tools.
 - **Keep the manifest conforming.** Tool names in `agent-manifest.json`
   (`actions.agentTools`, `actions.effects`) and the function schemas in
   `site-actions.js` must stay aligned with the implemented tools; the eval
@@ -59,4 +65,4 @@ endpoint and recording the model, endpoint and date with the numbers.
 ## License
 
 By contributing you agree your contributions are licensed under the MIT
-license (see `README.md`).
+license (see `LICENSE`).

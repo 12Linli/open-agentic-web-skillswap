@@ -24,26 +24,52 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-function freshEnv() {
+function freshEnv(opts = {}) {
   const store = new Map();
-  const window = { confirm: () => true };
+  const confirms = []; // every confirmation message shown, in order
+  let writes = 0;      // localStorage writes to the bookings key
+  let failNextWrite = false;
+  const window = {
+    confirm: (message) => {
+      confirms.push(String(message));
+      return opts.confirm ? opts.confirm(String(message), api) : true;
+    },
+  };
   const ctx = vm.createContext({
     window, console,
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
-      setItem: (k, v) => store.set(k, String(v)),
+      setItem: (k, v) => {
+        if (k === "skillswap_bookings_v1") {
+          writes++;
+          if (failNextWrite) { failNextWrite = false; throw new Error("simulated storage failure"); }
+        }
+        store.set(k, String(v));
+      },
     },
     document: { addEventListener() {}, querySelector: () => null },
   });
   for (const f of ["site-data.js", "site-actions.js", "runtime/runtime.js"])
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx, { filename: f });
-  return {
+  const api = {
     window,
     tools: window.SITE_ACTIONS.tools,
     actions: window.SITE_ACTIONS,
     runtime: window.SkillSwapRuntime,
     bookings: () => JSON.parse(store.get("skillswap_bookings_v1") || "[]"),
+    // Test-only instrumentation: confirmation log, write counter, fault
+    // injection, and direct store edits simulating another tab/actor.
+    confirms,
+    writes: () => writes,
+    resetCounters: () => { confirms.length = 0; writes = 0; },
+    failNextWrite: () => { failNextWrite = true; },
+    mutateBookings: (fn) => {
+      const list = JSON.parse(store.get("skillswap_bookings_v1") || "[]");
+      fn(list);
+      store.set("skillswap_bookings_v1", JSON.stringify(list));
+    },
   };
+  return api;
 }
 
 const cases = [];
@@ -189,6 +215,149 @@ check("demo_change_to_taken_slot_keeps_original", "dynamic_state", "deterministi
   expect(/unchanged/.test(r2) && orig.status === "active" && orig.slot === "tomorrow 10:00-12:00",
     `r2=${r2} orig=${JSON.stringify(orig)}`);
   return "refused move, original booking intact";
+});
+
+// ---------- Atomic reschedule (whole move or original untouched) ----------
+function bookedRoom(e, slot = "tomorrow 10:00-12:00", name = "Sam Chen") {
+  const r = e.tools.place_booking({ listing_id: "SP-301", slot, name });
+  expect(r.ok, JSON.stringify(r));
+  e.resetCounters();
+  return r.booking;
+}
+
+check("reschedule_single_confirm_single_write", "reschedule_atomicity", "deterministic_program",
+  "Normal move: one confirmation showing old + new, one storage write, old code cancelled, new code active, same person/listing", async () => {
+  const e = freshEnv();
+  const old = bookedRoom(e);
+  const r = e.actions.rescheduleBooking({ booking_code: old.code, slot: "tomorrow 14:00-16:00",
+    text: `Change my booking ${old.code} to tomorrow 14:00-16:00.` });
+  expect(r.ok && r.booking.status === "active" && r.booking.slot === "tomorrow 14:00-16:00" &&
+    r.booking.code !== old.code && r.booking.name === "Sam Chen" && r.booking.listing_id === "SP-301",
+    JSON.stringify(r));
+  expect(r.previous_booking.code === old.code && r.previous_booking.status === "cancelled", JSON.stringify(r));
+  const stored = e.bookings();
+  expect(stored.length === 2 && stored.find(b => b.code === old.code).status === "cancelled" &&
+    stored.find(b => b.code === r.booking.code).status === "active", JSON.stringify(stored));
+  expect(e.confirms.length === 1 && e.confirms[0].includes(old.code) &&
+    e.confirms[0].includes("tomorrow 10:00-12:00") && e.confirms[0].includes("tomorrow 14:00-16:00"),
+    `confirms=${JSON.stringify(e.confirms)}`);
+  expect(e.writes() === 1, `writes=${e.writes()}`);
+  return `moved ${old.code} -> ${r.booking.code}, 1 confirm, 1 write`;
+});
+
+check("reschedule_decline_keeps_original", "reschedule_atomicity", "deterministic_program",
+  "Declining the single move confirmation writes nothing and keeps the original active (old cancel-then-rebook flow lost it)", async () => {
+  const e = freshEnv({ confirm: () => false });
+  const old = bookedRoom(e);
+  const reply = await e.runtime.demoReply(`Change my booking ${old.code} to tomorrow 14:00-16:00.`);
+  const stored = e.bookings();
+  expect(/unchanged/.test(reply), `reply=${reply}`);
+  expect(stored.length === 1 && stored[0].code === old.code && stored[0].status === "active" &&
+    stored[0].slot === "tomorrow 10:00-12:00", JSON.stringify(stored));
+  expect(e.confirms.length === 1 && e.writes() === 0, `confirms=${e.confirms.length} writes=${e.writes()}`);
+  return "declined once, 0 writes, original active";
+});
+
+check("reschedule_write_failure_keeps_original", "reschedule_atomicity", "deterministic_program",
+  "Storage write failure: no premature cancel, no false success, original stays active", async () => {
+  const e = freshEnv();
+  const old = bookedRoom(e);
+  e.failNextWrite();
+  const r = e.actions.rescheduleBooking({ booking_code: old.code, slot: "tomorrow 14:00-16:00" });
+  const stored = e.bookings();
+  expect(!r.ok && r.reason_code === "storage_write_failed", JSON.stringify(r));
+  expect(stored.length === 1 && stored[0].status === "active" && stored[0].slot === "tomorrow 10:00-12:00",
+    JSON.stringify(stored));
+  expect(e.writes() === 1, `writes=${e.writes()}`);
+  return "write failed once, original intact, failure reported";
+});
+
+check("reschedule_original_cancelled_during_confirm", "reschedule_atomicity", "deterministic_program",
+  "Original cancelled by someone else during confirmation: move aborts, booking is not restored, nothing new is created", async () => {
+  const e = freshEnv({ confirm: (msg, env) => {
+    env.mutateBookings(list => { list[0].status = "cancelled"; });
+    return true;
+  }});
+  const old = bookedRoom(e);
+  const r = e.actions.rescheduleBooking({ booking_code: old.code, slot: "tomorrow 14:00-16:00" });
+  const stored = e.bookings();
+  expect(!r.ok && r.reason_code === "booking_changed", JSON.stringify(r));
+  expect(stored.length === 1 && stored[0].status === "cancelled", JSON.stringify(stored));
+  expect(e.writes() === 0, `writes=${e.writes()}`);
+  return "externally cancelled original left cancelled, no resurrection";
+});
+
+check("reschedule_target_taken_during_confirm", "reschedule_atomicity", "deterministic_program",
+  "Target slot taken by someone else during confirmation: recheck refuses, original stays active", async () => {
+  const e = freshEnv({ confirm: (msg, env) => {
+    env.mutateBookings(list => list.push({ code: "SS-OTHR", listing_id: "SP-301",
+      title: list[0].title, slot: "tomorrow 14:00-16:00", name: "Other Person", status: "active" }));
+    return true;
+  }});
+  const old = bookedRoom(e);
+  const r = e.actions.rescheduleBooking({ booking_code: old.code, slot: "tomorrow 14:00-16:00" });
+  const stored = e.bookings();
+  expect(!r.ok && r.reason_code === "slot_already_booked" && r.conflicting_booking_code === "SS-OTHR",
+    JSON.stringify(r));
+  expect(stored.find(b => b.code === old.code).status === "active" &&
+    stored.filter(b => b.name === "Sam Chen").length === 1, JSON.stringify(stored));
+  expect(e.writes() === 0, `writes=${e.writes()}`);
+  return "post-confirm recheck caught the new conflict, original intact";
+});
+
+check("reschedule_invalid_slot_no_confirm_no_write", "reschedule_atomicity", "deterministic_program",
+  "Invalid / un-offered target slots are refused before any confirmation or write", async () => {
+  const e = freshEnv();
+  const old = bookedRoom(e);
+  for (const slot of ["tomorrow 99:00-100:00", "tomorrow 21:00-23:00", "tomorrow"]) {
+    const r = e.actions.rescheduleBooking({ booking_code: old.code, slot });
+    expect(!r.ok && r.reason_code === "slot_not_offered", `${slot}: ${JSON.stringify(r)}`);
+  }
+  const stored = e.bookings();
+  expect(stored.length === 1 && stored[0].status === "active", JSON.stringify(stored));
+  expect(e.confirms.length === 0 && e.writes() === 0, `confirms=${e.confirms.length} writes=${e.writes()}`);
+  return "3 invalid targets refused pre-confirm, original intact";
+});
+
+check("reschedule_same_slot_idempotent", "reschedule_atomicity", "deterministic_program",
+  "Moving to the same normalized slot is an idempotent no-op: same code, no confirmation, no write", async () => {
+  const e = freshEnv();
+  const old = bookedRoom(e);
+  const r = e.actions.rescheduleBooking({ booking_code: old.code, slot: "Tomorrow 10:00-12:00" });
+  const stored = e.bookings();
+  expect(r.ok && r.unchanged && r.booking.code === old.code && r.booking.status === "active", JSON.stringify(r));
+  expect(stored.length === 1 && e.confirms.length === 0 && e.writes() === 0,
+    `stored=${JSON.stringify(stored)} confirms=${e.confirms.length} writes=${e.writes()}`);
+  return "same slot: unchanged, 0 confirms, 0 writes";
+});
+
+check("reschedule_self_overlap_succeeds", "reschedule_atomicity", "deterministic_program",
+  "10:00-12:00 -> 11:00-13:00 overlaps only the booking being moved, so it succeeds", async () => {
+  const e = freshEnv();
+  const old = bookedRoom(e);
+  const r = e.actions.rescheduleBooking({ booking_code: old.code, slot: "tomorrow 11:00-13:00" });
+  expect(r.ok && r.booking.slot === "tomorrow 11:00-13:00" && r.booking.status === "active", JSON.stringify(r));
+  expect(e.bookings().find(b => b.code === old.code).status === "cancelled", JSON.stringify(e.bookings()));
+  expect(e.writes() === 1, `writes=${e.writes()}`);
+  return "self-overlap excluded only for the moved booking";
+});
+
+check("reschedule_other_overlap_fails", "reschedule_atomicity", "deterministic_program",
+  "Moving into another active booking's overlap fails; ordinary place_booking still cannot ignore conflicts", async () => {
+  const e = freshEnv();
+  const old = bookedRoom(e);
+  const other = e.tools.place_booking({ listing_id: "SP-301", slot: "tomorrow 14:00-16:00", name: "Other Person" }).booking;
+  e.resetCounters();
+  const r = e.actions.rescheduleBooking({ booking_code: old.code, slot: "tomorrow 13:00-15:00" });
+  expect(!r.ok && r.reason_code === "slot_already_booked" && r.conflicting_booking_code === other.code,
+    JSON.stringify(r));
+  expect(e.bookings().find(b => b.code === old.code).status === "active", JSON.stringify(e.bookings()));
+  expect(e.confirms.length === 0 && e.writes() === 0, `confirms=${e.confirms.length} writes=${e.writes()}`);
+  // The conflict exclusion must not leak into the public booking tool.
+  const sneaky = e.tools.place_booking({ listing_id: "SP-301", slot: "tomorrow 11:00-13:00",
+    name: "Sneaky", excludeCode: old.code, exclude_code: old.code });
+  expect(!sneaky.ok && sneaky.reason_code === "slot_already_booked", JSON.stringify(sneaky));
+  return "other-booking overlap refused; no public ignore-conflict parameter";
 });
 
 check("manifest_and_schemas_still_conform", "conformance", "deterministic_program",

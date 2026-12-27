@@ -98,11 +98,16 @@
     return a.start < b.end && b.start < a.end;
   }
 
-  function availability(listing, slot) {
+  // `excludeCode` is internal-only (used by rescheduleBooking so a booking
+  // being moved does not conflict with itself). It is deliberately not
+  // reachable from the public check_availability / place_booking tools:
+  // ordinary booking must never ignore an existing conflict.
+  function availability(listing, slot, excludeCode = null, bookings = null) {
     const req = parseSlot(slot);
     const matched = slot ? offeredMatch(listing, req) : null;
     const conflict = slot
-      ? load().find(b => b.listing_id === listing.id && b.status === "active" && slotsConflict(b.slot, slot))
+      ? (bookings || load()).find(b => b.listing_id === listing.id && b.status === "active" &&
+          b.code !== excludeCode && slotsConflict(b.slot, slot))
       : null;
     return {
       offered_slot: Boolean(matched),
@@ -164,6 +169,108 @@
     if (intent.booking_code && booking_code && intent.booking_code !== String(booking_code).toUpperCase())
       mismatches.push({ field: "booking_code", intent: intent.booking_code, got: booking_code });
     return { ok: mismatches.length === 0, intent, mismatches };
+  }
+
+  // Reschedule intent: the booking code and the target slot must match the
+  // visitor's latest explicit mention (same latest-wins rule as booking).
+  function validateRescheduleIntent({ text, booking_code, slot } = {}) {
+    const intent = extractIntent(text);
+    const mismatches = [];
+    const argSlot = parseSlot(slot);
+    if (intent.booking_code && booking_code && intent.booking_code !== String(booking_code).toUpperCase())
+      mismatches.push({ field: "booking_code", intent: intent.booking_code, got: booking_code });
+    if (!intent.day && !intent.range)
+      mismatches.push({ field: "slot", intent: null, got: slot || null, problem: "underspecified_intent: visitor never named a new day or time; ask instead of defaulting" });
+    if (intent.range && (!argSlot || argSlot.range !== intent.range))
+      mismatches.push({ field: "slot_time", intent: intent.range, got: argSlot ? argSlot.range : slot || null });
+    if (intent.day && (!argSlot || argSlot.day !== intent.day))
+      mismatches.push({ field: "slot_day", intent: intent.day, got: argSlot ? argSlot.day : slot || null });
+    return { ok: mismatches.length === 0, intent, mismatches };
+  }
+
+  // ---- Atomic reschedule (demo-internal; not a public agent tool) ----
+  // Moving a booking must succeed as a whole or leave the original booking
+  // untouched. The old demo flow cancelled first and rebooked second, so
+  // declining (or failing) the second step lost the booking entirely.
+  // Here: validate intent + original + target, ask ONCE with old and new
+  // shown together, then re-read the latest stored state, re-check the
+  // original is still active and unchanged, re-check availability against
+  // current bookings (excluding only the booking being moved), build the
+  // full new state in memory, and persist it with a single storage write.
+  // Declining, a changed/cancelled original, a newly taken target, or a
+  // failed write all leave the stored state exactly as it was; a booking
+  // cancelled by someone else meanwhile is never silently restored.
+  // Boundary: one localStorage write is not a cross-tab or multi-user
+  // database transaction - two tabs racing can still overwrite each other.
+  function rescheduleBooking({ booking_code, slot, text, confirm } = {}) {
+    if (text !== undefined && text !== null && String(text).trim()) {
+      const v = validateRescheduleIntent({ text, booking_code, slot });
+      if (!v.ok) return { ok: false, reason_code: "intent_param_mismatch", mismatches: v.mismatches,
+        reason: "Refused: the reschedule arguments do not match the visitor's stated intent. Ask the visitor instead of substituting another booking or slot." };
+    }
+    const before = load();
+    const original = before.find(b => b.code === booking_code);
+    if (!original) return { ok: false, reason_code: "booking_not_found", reason: `No booking with code ${booking_code}.` };
+    if (original.status === "cancelled")
+      return { ok: false, reason_code: "already_cancelled", reason: `Booking ${booking_code} is already cancelled.`, booking: original };
+    const listing = D.listings.find(x => x.id === original.listing_id);
+    if (!listing) return { ok: false, reason_code: "listing_not_found", reason: `No listing with id ${original.listing_id}.`, booking: original };
+    const req = parseSlot(slot);
+    if (!req || !req.range)
+      return { ok: false, reason_code: "slot_not_offered", reason: `"${slot}" is not a valid slot for ${listing.title}. Offered: ${listing.slots.join(", ")}.`, booking: original, slots: listing.slots };
+    // Idempotent no-op: moving to the slot it already has changes nothing.
+    if (req.normalized === original.slot)
+      return { ok: true, unchanged: true, booking: original, previous_booking: original,
+        reason: `Booking ${original.code} is already at "${original.slot}"; nothing changed.` };
+    const pre = availability(listing, slot, original.code, before);
+    if (!pre.offered_slot)
+      return { ok: false, reason_code: "slot_not_offered", reason: `"${slot}" is not an offered slot for ${listing.title}. Offered: ${listing.slots.join(", ")}.`, booking: original, slots: listing.slots };
+    if (pre.already_booked)
+      return { ok: false, reason_code: "slot_already_booked", reason: `"${pre.normalized_slot}" for ${listing.title} is already booked (${pre.conflicting_booking_code}).`, booking: original, conflicting_booking_code: pre.conflicting_booking_code, slots: listing.slots };
+
+    const confirmFn = typeof confirm === "function" ? confirm : window.confirm;
+    const message = `Move this booking?\n` +
+      `Current: ${original.code} - "${original.title}" at "${original.slot}" for ${original.name}.\n` +
+      `New: "${pre.normalized_slot}" (same listing and name; the old code is cancelled and a new code is issued).\n` +
+      `Nothing changes unless you confirm the whole move.`;
+    let agreed = false;
+    try { agreed = Boolean(confirmFn && confirmFn(message)); } catch (e) { agreed = false; }
+    if (!agreed)
+      return { ok: false, reason_code: "reschedule_declined", booking: original,
+        reason: `Reschedule declined; booking ${original.code} is unchanged at "${original.slot}".` };
+
+    // Re-read after confirmation: never write from the pre-confirm snapshot.
+    const latest = load();
+    const current = latest.find(b => b.code === booking_code);
+    if (!current || current.status === "cancelled")
+      return { ok: false, reason_code: "booking_changed", booking: current || original,
+        reason: `Booking ${booking_code} was cancelled while confirming, so it was not moved or restored.` };
+    if (current.listing_id !== original.listing_id || current.slot !== original.slot ||
+        current.name !== original.name || current.title !== original.title)
+      return { ok: false, reason_code: "booking_changed", booking: current,
+        reason: `Booking ${booking_code} changed while confirming; review the current booking before moving it.` };
+    const recheck = availability(listing, slot, current.code, latest);
+    if (!recheck.offered_slot)
+      return { ok: false, reason_code: "slot_not_offered", booking: current, slots: listing.slots,
+        reason: `"${slot}" is not an offered slot for ${listing.title}. Your original booking is unchanged.` };
+    if (recheck.already_booked)
+      return { ok: false, reason_code: "slot_already_booked", booking: current, slots: listing.slots,
+        conflicting_booking_code: recheck.conflicting_booking_code,
+        reason: `"${recheck.normalized_slot}" for ${listing.title} was just booked (${recheck.conflicting_booking_code}). Your original booking is unchanged.` };
+
+    let newCode = code();
+    while (latest.some(b => b.code === newCode)) newCode = code();
+    const moved = { code: newCode, listing_id: current.listing_id, title: current.title,
+      slot: recheck.normalized_slot, name: current.name, status: "active" };
+    const next = latest.map(b => b.code === current.code ? { ...b, status: "cancelled" } : b);
+    next.push(moved);
+    try {
+      save(next); // the one and only write
+    } catch (e) {
+      return { ok: false, reason_code: "storage_write_failed", booking: current,
+        reason: `The move could not be saved (${String(e && e.message || e)}); booking ${current.code} is unchanged at "${current.slot}".` };
+    }
+    return { ok: true, booking: moved, previous_booking: { ...current, status: "cancelled" } };
   }
 
   const tools = {
@@ -229,7 +336,10 @@
   window.SITE_ACTIONS = {
     tools, schemas,
     // Deterministic helpers shared by the runtime guardrail and offline eval.
-    validateBookingIntent, validateCancelIntent, extractIntent,
+    validateBookingIntent, validateCancelIntent, validateRescheduleIntent, extractIntent,
+    // Demo-internal atomic reschedule. Not in `tools`/`schemas`/the manifest,
+    // so the BYOK model path cannot call it (and gets no reschedule guarantee).
+    rescheduleBooking,
     _internals: { parseSlot, offeredMatch, slotsConflict, availability }
   };
 })();

@@ -6,11 +6,41 @@ tagged yet; entries below are dated by when they landed on `main`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Atomic reschedule in the demo planner. The old flow cancelled the
+  original booking first and rebooked second, so declining or failing the
+  second step lost the booking. A move now validates intent, the original
+  booking and the target slot, asks once with old and new shown together,
+  re-reads and re-checks state after confirmation (excluding only the
+  booking being moved from conflict detection), and persists the whole
+  change in a single storage write. Decline, write failure, an original
+  cancelled meanwhile, or a target taken meanwhile all keep the original
+  booking; moving to the same slot is an idempotent no-op.
+- Discovery path: added `.nojekyll` so GitHub Pages serves
+  `.well-known/agent-network.json` instead of Jekyll dropping the
+  dot-directory (it returned 404 live while present in the repo). Locally
+  verified under a simulated project sub-path; live re-verification is
+  pending the next Pages deploy from `main`.
+- README: removed the CI badge (the workflow is not active on GitHub yet),
+  corrected the deployment checklist, and documented the reschedule
+  guarantee and its boundaries (demo-internal only; no equivalent claim
+  for the BYOK model path; no public MCP facade).
+
 ### Added
 
-- CI workflow (`.github/workflows/ci.yml`): validates the JSON manifests and
-  runs the offline evaluation (`node tests/eval.mjs`) on every push and pull
-  request.
+- Nine reschedule evaluation cases (26 total; the original 17 keep their
+  meaning), with injectable confirmation, storage failure, and
+  during-confirmation state changes, asserting return values, persisted
+  state, and confirmation/write counts.
+- `tests/check-static-site.mjs`: offline discovery-chain check under a
+  simulated Pages project sub-path (relative manifest/network resolution,
+  JSON parsing, name/front-agent agreement, `.nojekyll` presence).
+- `LICENSE` (MIT), matching the license already declared in the README.
+- CI workflow definition (`.github/workflows/ci.yml`): validates the JSON
+  manifests, runs the static-site check and the offline evaluation on push
+  and pull request. Prepared locally; not yet added on GitHub, so no CI
+  run or badge is claimed.
 - Issue templates (bug report, feature request) and a pull request template.
 - This changelog, in preparation for a first tagged release.
 
